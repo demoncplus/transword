@@ -1010,10 +1010,14 @@ function click(id) { const e = elements[id]; if (!e.onclick) throw new Error('no
   check('13f Service Worker 预缓存完整词典（保证离线查词可靠）',
         /'\.\/dict\.js'/.test(fs.readFileSync('sw.js', 'utf8').split('self.addEventListener')[0]) &&
         /'\.\/cn-dict\.js'/.test(fs.readFileSync('sw.js', 'utf8').split('self.addEventListener')[0]));
-  check('13g 页面空闲后仍后台准备完整离线词典',
-        /prepare-offline/.test(fs.readFileSync('app.js', 'utf8')) &&
+  check('13g 页面打开即触发后台补装词典（postMessage 自愈，不再等30秒）',
+        /cache-dicts/.test(fs.readFileSync('app.js', 'utf8')) &&
+        /addEventListener\('message'[\s\S]{0,120}cacheDicts/.test(fs.readFileSync('sw.js', 'utf8')) &&
         /dict\.js/.test(fs.readFileSync('sw.js', 'utf8')) &&
         /cn-dict\.js/.test(fs.readFileSync('sw.js', 'utf8')));
+  check('13g-2 install 不再原子装词典（页面秒装，词典后台独立装）',
+        /var CORE = \[[\s\S]*?var DICTS = \[/.test(fs.readFileSync('sw.js', 'utf8')) &&
+        /function cacheDicts/.test(fs.readFileSync('sw.js', 'utf8')));
   check('13h 离线时查词直接加载完整词典而非分片',
         /navigator\.onLine === false[\s\S]{0,80}loadFull/.test(fs.readFileSync('dict-loader.js', 'utf8')));
 

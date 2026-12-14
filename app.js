@@ -1563,32 +1563,35 @@
     offlineStatusEl.classList.remove('hidden');
   }
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js').then(function () {
-      // 先保证首屏和第一次查询快；30 秒后再让 SW 后台缓存完整词典。
-      setTimeout(function () {
-        if (navigator.onLine === false) return;
-        setOfflineStatus('离线词典准备中…', 'loading');
-        fetch('prepare-offline').then(function (r) {
-          return r.json().then(function (j) {
-            if (j && j.ok) setOfflineStatus('✓ 离线词典已就绪（可断网使用）', 'ready');
-            else setOfflineStatus('离线词典稍后自动重试', 'warn');
-          });
-        }).catch(function () {
-          setOfflineStatus('离线词典稍后自动重试', 'warn');
-        });
-      }, 30000);
+    navigator.serviceWorker.register('sw.js').then(function (reg) {
+      // 打开即让 SW 补装词典（自愈）：install 装到一半被 iOS 掐断过也能补上，
+      // 不再等 30 秒——iPhone 用户经常几十秒就锁屏。
+      try {
+        if (navigator.onLine !== false && reg.active) {
+          reg.active.postMessage('cache-dicts');
+        }
+        navigator.serviceWorker.ready.then(function (r) {
+          if (navigator.onLine !== false) r.active.postMessage('cache-dicts');
+        }).catch(function () {});
+      } catch (e) {}
       // 词典预热：SW 缓存好完整词典后，直接读缓存注入内存，
       // 之后所有查询走内存词典（毫秒级），不再逐个下载分片。
       // 打开即预热：0s 立即尝试（离线重开时缓存已就绪，第一次查词即命中内存、几乎零等待）；
       // 首次在线访问缓存可能还没建好，所以再按 3s/10s/25s/45s 重试几次，成功后停止。
       if (!dictLoader || !window.caches) return;
+      setOfflineStatus('离线词典准备中…', 'loading');
       var warmTries = [0, 3000, 10000, 25000, 45000];
       warmTries.forEach(function (delay) {
         setTimeout(function () {
           if (dictLoader.isWarm && dictLoader.isWarm()) return;
           dictLoader.warmFull().then(function () {
             setOfflineStatus('✓ 离线词典已就绪（可断网使用）', 'ready');
-          }).catch(function () {});
+          }).catch(function () {
+            // 断网且缓存也没有词典：如实告知，别装作"准备中"
+            if (navigator.onLine === false) {
+              setOfflineStatus('⚠ 离线中：本地还没有词典缓存，请联网打开一次本页', 'warn');
+            }
+          });
         }, delay);
       });
     }).catch(function () {});

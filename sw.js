@@ -3,9 +3,16 @@
  * 为什么不是"缓存优先"：缓存优先会把旧版 dict.js 永久喂给页面（旧词典只有 1591 词，
  * 查 fun 会退化成 [fun]），而且连 sw.js 自己都换不掉。
  * 现在同源资源一律先走网络，拿不到（断网）才用缓存，既保证更新即时生效，又保持离线可用。
+ *
+ * iPhone 断网打不开的修复（2026-12-14）：
+ * - install 只装核心 UI（~100KB，秒装完成）；3.3MB 词典改为后台逐文件装，
+ *   失败互不影响。以前 addAll 把词典和页面绑在一起，手机上十几秒装不完被 iOS
+ *   掐断后整个缓存为空且永不重试 → 断网连页面都打不开。
+ * - activate 自检补装词典；页面每次打开也会发 message 触发补装（自愈）。
+ * - navigation 请求用 fetch(req.url)：iOS WebKit 对 fetch(navigateRequest) 有兼容问题。
  */
-var CACHE = 'transword-v46';
-var ASSETS = [
+var CACHE = 'transword-v47';
+var CORE = [
   './',
   './index.html',
   './style.css',
@@ -14,17 +21,28 @@ var ASSETS = [
   './manifest.json',
   './icon.svg',
   './icon-192.png',
-  './icon-512.png',
-  // 完整词典直接预缓存：保证离线查词 100% 可靠（不依赖"等 30 秒"）
-  './dict.js',
-  './cn-dict.js'
+  './icon-512.png'
 ];
+var DICTS = ['./dict.js', './cn-dict.js'];
+
+// 词典逐文件独立缓存：一个失败不影响另一个，也不会拖垮 install
+function cacheDicts() {
+  return caches.open(CACHE).then(function (c) {
+    return Promise.all(DICTS.map(function (u) {
+      return caches.match(u, { ignoreSearch: true }).then(function (hit) {
+        if (hit) return null;                    // 已缓存，跳过
+        return c.add(u).catch(function () { return null; });
+      });
+    }));
+  }).catch(function () {});
+}
 
 self.addEventListener('install', function (e) {
   e.waitUntil(
-    caches.open(CACHE).then(function (c) {
-      return c.addAll(ASSETS);
-    }).catch(function () {})
+    caches.open(CACHE)
+      .then(function (c) { return c.addAll(CORE); })
+      .then(cacheDicts)
+      .catch(function () {})
   );
   self.skipWaiting();
 });
@@ -35,9 +53,21 @@ self.addEventListener('activate', function (e) {
       return Promise.all(keys.map(function (k) {
         if (k !== CACHE) return caches.delete(k);
       }));
+    }).then(function () {
+      // 自检：新缓存里若没有词典（上一次装到一半被杀），立即补装
+      return caches.open(CACHE).then(function (c) {
+        return c.match('dict.js');
+      }).then(function (hit) {
+        if (!hit) return cacheDicts();
+      });
     })
   );
   self.clients.claim();
+});
+
+// 页面每次打开发一条消息触发词典补装（自愈通道：install 失败过也能补上）
+self.addEventListener('message', function (e) {
+  if (e.data === 'cache-dicts') cacheDicts();
 });
 
 self.addEventListener('fetch', function (e) {
@@ -53,18 +83,17 @@ self.addEventListener('fetch', function (e) {
     return;
   }
 
-  // 完整词典不随首屏下载，避免抢占首次查询的网络。
-  // 页面停留 30 秒后通知 SW 后台缓存；下载完成后断网重开也能使用完整词典。
+  // 兼容入口：页面仍可 fetch('prepare-offline') 触发词典补装
   if (url.pathname.indexOf('/prepare-offline') >= 0) {
     e.respondWith(
-      caches.open(CACHE).then(function (c) {
-        return c.addAll(['./dict.js', './cn-dict.js']);
-      }).then(function () {
-        return new Response(JSON.stringify({ ok: true }), {
+      cacheDicts().then(function () {
+        return caches.open(CACHE).then(function (c) {
+          return c.match('dict.js');
+        });
+      }).then(function (hit) {
+        return new Response(JSON.stringify({ ok: !!hit }), {
           headers: { 'Content-Type': 'application/json' }
         });
-      }).catch(function () {
-        return new Response(JSON.stringify({ ok: false }), { status: 503 });
       })
     );
     return;
@@ -72,7 +101,8 @@ self.addEventListener('fetch', function (e) {
 
   // 同源：网络优先（保证改完刷新就生效），失败再用缓存（保证离线可用）
   e.respondWith(
-    fetch(req).then(function (res) {
+    // iOS WebKit 对 fetch(navigateRequest) 兼容性差，navigation 一律用 URL 字符串
+    fetch(req.mode === 'navigate' ? req.url : req).then(function (res) {
       if (res && res.ok && res.type === 'basic') {
         var copy = res.clone();
         caches.open(CACHE).then(function (c) { c.put(req, copy); }).catch(function () {});

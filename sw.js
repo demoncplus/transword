@@ -65,9 +65,14 @@ self.addEventListener('activate', function (e) {
   self.clients.claim();
 });
 
-// 页面每次打开发一条消息触发词典补装（自愈通道：install 失败过也能补上）
+// 页面每次打开发一条消息触发词典补装（自愈通道：install 失败过也能补上）。
+// 必须包 e.waitUntil：iOS 会在几秒内杀掉"看起来空闲"的 SW，
+// 3.3MB 词典下载不加 waitUntil 必然装到一半被杀。
 self.addEventListener('message', function (e) {
-  if (e.data === 'cache-dicts') cacheDicts();
+  if (e.data === 'cache-dicts') {
+    if (typeof e.waitUntil === 'function') e.waitUntil(cacheDicts());
+    else cacheDicts();
+  }
 });
 
 self.addEventListener('fetch', function (e) {

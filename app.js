@@ -1564,6 +1564,11 @@
   }
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js').then(function (reg) {
+      // 申请持久存储：告诉 iOS/浏览器"这是用户明确要用的应用数据，别随便清"。
+      // 主屏 PWA 上被拒也没关系，被清除的概率也会降低。
+      try {
+        if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+      } catch (e) {}
       // 打开即让 SW 补装词典（自愈）：install 装到一半被 iOS 掐断过也能补上，
       // 不再等 30 秒——iPhone 用户经常几十秒就锁屏。
       try {
